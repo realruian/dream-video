@@ -2,15 +2,20 @@
 
 # DreamVideo
 
-**DreamVideo** is a local AI short-video creation workbench built for Coding Agents. By default, it uses an end-to-end Dreamina pipeline: **Dreamina 5.0** for storyboards and keyframes, and **Dreamina Seedance 2.5** for video generation.
+Turn a short idea into a sequence you can review shot by shot. Approve the storyboard, generate first, middle and last frames, then check the timing and model before rendering each clip.
 
-It breaks a single creative idea into a reviewable, editable, and reproducible pipeline:
+[Install](#installation) · [Quick start](#quick-start) · [Multiple projects](#multiple-projects) · [Commands](#common-commands)
 
-```text
-Idea → Generate Storyboard → User Confirms Storyboard → Generate First / Middle / Last Frames → User Confirms Video Settings → Seedance Video
-```
+![Example sequence from storyboard and keyframes to a finished clip](docs/media/hero.gif)
 
-Project state is stored in local JSON, and generated images and videos stay on your machine. You can have Codex, Claude Code, Cursor, or another Coding Agent assemble the storyboard and shots, then inspect prompts and generate assets one by one in the local browser canvas.
+<details>
+<summary>Watch the CLI and review canvas together</summary>
+
+![Creating shots in the terminal and reviewing them in a browser](docs/media/ui.gif)
+
+</details>
+
+Codex, Claude Code or Cursor can help plan shots. Project files and generated media stay on your machine. Generation requests go to the selected provider and may use credits.
 
 ## Key Capabilities
 
@@ -26,7 +31,7 @@ Project state is stored in local JSON, and generated images and videos stay on y
 
 ```text
 Storyboard (full multi-panel storyboard)
-  └── Scene (a ~6-second narrative segment)
+  └── Scene (one 6- or 10-second shot)
         ├── First frame
         ├── Middle frame
         ├── Last frame
@@ -87,7 +92,7 @@ Start the local review canvas:
 npm run dream-video -- serve --no-open
 ```
 
-Open: <http://localhost:4180>
+Open <http://localhost:4180>. Leave the server running and open a second terminal in the same repository for the remaining commands.
 
 Add a storyboard:
 
@@ -100,52 +105,48 @@ npm run dream-video -- add image \
 
 npm run dream-video -- storyboard set img-1
 npm run dream-video -- run --shot img-1
+```
 
-# Present the generated storyboard to the user for review; keyframe generation unlocks after confirmation
+**Review the storyboard first.** Check the characters, composition and sequence on the canvas. Run this command only after approval.
+
+```bash
 npm run dream-video -- storyboard confirm img-1
 ```
 
-Create a scene:
+**Create the opening shot.** This example uses the first two panels and allows 10 seconds. Start with 6 seconds for one panel or 10 seconds for two. Split three or more panels across multiple shots.
 
 ```bash
-npm run dream-video -- scene add \
-  --name "Opening" \
-  --panels 1-4 \
-  --provider dreamina \
-  --video-provider dreamina \
-  --duration 6
-```
-
-After generating the three keyframes, review the suggested duration and full invocation settings:
-
-```bash
+npm run dream-video -- scene add --name "Opening" --panels 1-2 --duration 10
 npm run dream-video -- run --shot img-2
 npm run dream-video -- run --shot img-3
 npm run dream-video -- run --shot img-4
 npm run dream-video -- video review vid-1
+```
 
-# Confirm video settings (and optionally adjust to the recommended duration); confirmation binds to the current prompt, reference frames, model, and resolution
+**Review the video settings.** Inspect the three frames and check the prompt, model, resolution and duration in the review output. These IDs assume a new project. Run `npm run dream-video -- status` to find IDs in an existing project.
+
+```bash
 npm run dream-video -- video confirm vid-1 --duration 10
 npm run dream-video -- run --shot vid-1
 ```
 
-Unconfirmed downstream stages are skipped by the runner; `--force` does not bypass human confirmation gates. Any change to the storyboard, keyframes, video prompt, provider, duration, model, or resolution automatically invalidates prior confirmations.
+Pending approvals block generation even with `--force`. After editing a storyboard, reference frame or video settings, review the affected shots again.
 
-Generation order:
+## Multiple projects
 
-1. Storyboard
-2. Scene first / middle / last frames
-3. Seedance video
-
-You can click **Generate / Animate** per shot in the UI, or target a specific shot via CLI:
+Give each project its own directory. `init` stops if `canvas/project.json` already exists. To resume, skip the first command and use the same `--root` on every subsequent command.
 
 ```bash
-npm run dream-video -- run --shot vid-1
+npm run dream-video -- init "Station" --root ../station
+npm run dream-video -- status --root ../station
+npm run dream-video -- serve --root ../station --port 4181 --no-open
 ```
 
-Generation consumes provider credits. Always inspect prompts, reference images, and target shots before running rather than blindly executing all pending tasks.
+Visit the second canvas at <http://localhost:4181>. Its media lives in `../station/canvas/assets/`.
 
 ## Common Commands
+
+From a source checkout, replace `dream-video` in the table with `npm run dream-video --`.
 
 | Command | Purpose |
 |---|---|
@@ -158,9 +159,22 @@ Generation consumes provider credits. Always inspect prompts, reference images, 
 | `dream-video add image ...` | Add a standalone image node |
 | `dream-video add video ...` | Add a standalone video node |
 | `dream-video set <id> --prompt ...` | Update prompt and mark node as pending |
-| `dream-video run [--shot id]` | Generate all confirmed or specified shots |
+| `dream-video run [--shot id]` | Generate eligible pending shots or target one shot |
 | `dream-video status` | Inspect project and generation status |
 | `dream-video serve --no-open` | Start the local browser review canvas |
+
+Use `--provider` for images and `--video-provider` for video with `scene add`. Both default to Dreamina.
+
+<details>
+<summary>Optional exercise · Create a standalone clip from three existing frames</summary>
+
+This reuses the sample frames and creates a video node without rendering it. Review and confirm the new ID separately.
+
+```bash
+npm run dream-video -- add video --from img-2 --refs img-3,img-4 --provider dreamina --duration 6 --prompt "Move smoothly from the first frame through the middle to the last over six seconds. Keep the character and lighting consistent."
+```
+
+</details>
 
 ## Dreamina Configuration
 
@@ -175,7 +189,7 @@ Default environment variables:
 | `CANVAS_DREAMINA_RESOLUTION` | `720p` | Video output resolution |
 | `CANVAS_DREAMINA_POLL_SECONDS` | `900` | Maximum polling timeout in seconds |
 
-You can place overrides in `.env.local` at the project root:
+Set project defaults in `.env.local` under the selected root. Existing environment variables take precedence, followed by `.env` and then `.env.local`.
 
 ```dotenv
 CANVAS_DREAMINA_IMAGE_MODEL=5.0
@@ -212,7 +226,7 @@ Tests do not invoke external models or consume Dreamina credits.
 - Seedance 2.5 outputs up to 720p in the current CLI.
 - All reference keyframes must finish generating before video generation starts.
 - Storyboards and video settings enforce human confirmation gates; batch runs will not cross unconfirmed gates.
-- One video represents one continuous scene. Storyboards with more than 3 narrative panels should be split across multiple scenes rather than compressed into a single 6- or 10-second clip.
+- One video represents one continuous scene. Split sequences of three or more narrative panels across multiple shots.
 - Multi-scene final cuts still require an external video editor for stitching, music, and subtitles.
 
 ## License & Acknowledgements
