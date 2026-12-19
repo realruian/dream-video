@@ -14,7 +14,7 @@ import { animateImage, generateImage } from "./grok.ts";
 import {
   assetsDir,
   findShot,
-  isStoryboardConfirmed,
+  hasConfirmedBoard,
   isVideoConfirmed,
   needsRun,
   pendingShots,
@@ -264,7 +264,7 @@ export async function runProject(
     if (!shot) continue;
 
     let reviewMessage: string | null = null;
-    if (shot.kind === "image" && shot.role === "frame" && !isStoryboardConfirmed(project)) {
+    if (shot.kind === "image" && shot.role === "frame" && !hasConfirmedBoard(project, shot)) {
       reviewMessage =
         "Waiting for storyboard confirmation. Review it, then run `dream-video storyboard confirm`.";
     } else if (

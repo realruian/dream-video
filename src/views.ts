@@ -26,7 +26,7 @@ function escapeHtml(value: string): string {
 function assetSrc(shot: Shot): string | null {
   if (!shot.asset) return null;
   const file = shot.asset.split("/").pop()!;
-  return `/assets/${encodeURIComponent(file)}?v=${encodeURIComponent(shot.hash ?? "0")}`;
+  return `/assets/${encodeURIComponent(file)}?v=${encodeURIComponent(shot.updatedAt)}`;
 }
 
 const STYLES = `
@@ -327,8 +327,8 @@ function sceneSection(project: Project, scene: Scene): string {
 </section>`;
 }
 
-export function renderPage(project: Project, root: string): string {
-  const running = project.shots.some((shot) => shot.status === "running");
+export function renderPage(project: Project, root: string, busy = false): string {
+  const running = busy || project.shots.some((shot) => shot.status === "running");
   const refresh = running ? `<meta http-equiv="refresh" content="3">` : "";
   const counts = project.shots.reduce<Record<string, number>>((acc, shot) => {
     acc[shot.status] = (acc[shot.status] ?? 0) + 1;

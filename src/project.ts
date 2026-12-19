@@ -98,7 +98,16 @@ export async function saveProject(root: string, project: Project): Promise<Proje
 
 export async function initProject(root: string, name?: string): Promise<Project> {
   await mkdir(assetsDir(root), { recursive: true });
-  return saveProject(root, emptyProject(name));
+  const project = emptyProject(name);
+  try {
+    await writeFile(projectPath(root), JSON.stringify(project, null, 2) + "\n", { flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error("A canvas already exists. Use status or specify a different --root.");
+    }
+    throw err;
+  }
+  return project;
 }
 
 export function findShot(project: Project, id: string): Shot | null {
@@ -289,6 +298,19 @@ export function isStoryboardConfirmed(project: Project): boolean {
   );
 }
 
+function unavailableFrames(project: Project, shot: Shot & { kind: "video" }): string[] {
+  return [shot.from, ...(shot.refs ?? [])].filter((id) => {
+    const frame = findShot(project, id);
+    return !frame || frame.kind !== "image" || !isCurrentReadyAsset(project, frame) ||
+      (frame.role === "frame" && !hasConfirmedBoard(project, frame));
+  });
+}
+
+export function hasConfirmedBoard(project: Project, frame: Shot & { kind: "image" }): boolean {
+  return Boolean(project.storyboardId && frame.refs?.includes(project.storyboardId) &&
+    isStoryboardConfirmed(project));
+}
+
 export function confirmVideo(
   project: Project,
   videoId: string,
@@ -296,11 +318,7 @@ export function confirmVideo(
 ): Project {
   const shot = findShot(project, videoId);
   if (!shot || shot.kind !== "video") throw new Error(`Video shot not found: ${videoId}`);
-  const frames = [shot.from, ...(shot.refs ?? [])];
-  const unready = frames.filter((id) => {
-    const frame = findShot(project, id);
-    return !frame || frame.kind !== "image" || !isCurrentReadyAsset(project, frame);
-  });
+  const unready = unavailableFrames(project, shot);
   if (unready.length > 0) {
     throw new Error(`Video frames must be generated and current before confirmation: ${unready.join(", ")}`);
   }
@@ -323,8 +341,26 @@ export function isVideoConfirmed(
 ): boolean {
   return Boolean(
     shot.approval?.hash === shotHash(project, shot) &&
+      unavailableFrames(project, shot).length === 0 &&
       shot.approval.settings &&
       JSON.stringify(shot.approval.settings) === JSON.stringify(settings),
+  );
+}
+
+function sceneVideoPrompt(name: string, duration: 6 | 10): string {
+  const timeline =
+    duration === 6
+      ? `0–2 秒：从图一的构图和人物状态开始；2–4 秒：动作自然推进并到达图二的中间状态；` +
+        `4–6 秒：继续完成动作并到达图三的收尾状态，最后 0.5 秒稳定停留。`
+      : `0–3 秒：从图一的构图和人物状态开始；3–7 秒：动作自然推进并到达图二的中间状态；` +
+        `7–10 秒：继续完成动作并到达图三的收尾状态，最后 1 秒稳定停留。`;
+  return (
+    `生成一段 ${duration} 秒的连续电影镜头，内容为场景「${name}」。` +
+      `图一规定首帧的构图、人物和场景；图二规定中段的动作状态；图三规定尾帧的构图和人物状态。` +
+      `全程保持三张参考图中的人物身份、外貌、服装、道具、场景、画风、色彩和光线连续一致。` +
+      timeline +
+      `镜头运动平滑稳定，动作衔接自然并符合物理规律，不要把三张图做成拼贴、幻灯片或生硬切换。` +
+      `画面中不出现文字、字幕、标识或水印。`
   );
 }
 
@@ -389,20 +425,7 @@ export function addScene(
     `${frameBase}生成用于短视频场景「${name}」的电影分镜尾帧${panelNote}。` +
       `画面表现该场景动作与剧情完成后的收尾时刻，主体状态和空间关系清楚，` +
       `适合作为视频结束画面。画面中不出现文字、字幕、标识或水印。`;
-  const timeline =
-    duration === 6
-      ? `0–2 秒：从图一的构图和人物状态开始；2–4 秒：动作自然推进并到达图二的中间状态；` +
-        `4–6 秒：继续完成动作并到达图三的收尾状态，最后 0.5 秒稳定停留。`
-      : `0–3 秒：从图一的构图和人物状态开始；3–7 秒：动作自然推进并到达图二的中间状态；` +
-        `7–10 秒：继续完成动作并到达图三的收尾状态，最后 1 秒稳定停留。`;
-  const defaultVideo =
-    options.videoPrompt ??
-    `生成一段 ${duration} 秒的连续电影镜头，内容为场景「${name}」。` +
-      `图一规定首帧的构图、人物和场景；图二规定中段的动作状态；图三规定尾帧的构图和人物状态。` +
-      `全程保持三张参考图中的人物身份、外貌、服装、道具、场景、画风、色彩和光线连续一致。` +
-      timeline +
-      `镜头运动平滑稳定，动作衔接自然并符合物理规律，不要把三张图做成拼贴、幻灯片或生硬切换。` +
-      `画面中不出现文字、字幕、标识或水印。`;
+  const defaultVideo = options.videoPrompt ?? sceneVideoPrompt(name, duration);
 
   let next = project;
   let firstId: string;
@@ -477,13 +500,30 @@ export function addScene(
 }
 
 export function updateShot(project: Project, id: string, patch: Partial<Shot>): Project {
-  let seen = false;
-  const shots = project.shots.map((shot) => {
-    if (shot.id !== id) return shot;
-    seen = true;
-    return { ...shot, ...patch, updatedAt: new Date().toISOString() } as Shot;
+  const shot = findShot(project, id);
+  if (!shot) throw new Error(`Shot not found: ${id}`);
+  const next = { ...shot, ...patch, updatedAt: new Date().toISOString() } as Shot;
+  if (shot.kind === "video" && next.kind === "video" && next.duration !== shot.duration) {
+    const scene = project.scenes.find((s) => s.videoId === id);
+    // Only retime our template. Never rewrite a user-authored prompt.
+    if (scene && next.prompt === sceneVideoPrompt(scene.name, shot.duration)) {
+      next.prompt = sceneVideoPrompt(scene.name, next.duration);
+    }
+  }
+  // A reroll can produce different pixels even when all inputs are identical.
+  const changed = patch.status === "running" || shotHash(project, next) !== shotHash(project, shot);
+  if (changed) next.approval = undefined;
+  const stale = new Set<string>();
+  if (changed && shot.kind === "image") stale.add(id);
+  // Image references always point to earlier shots in creation order.
+  const shots = project.shots.map((item): Shot => {
+    if (item.id === id) return next;
+    if ((item.kind === "video" && stale.has(item.from)) || item.refs?.some(ref => stale.has(ref))) {
+      stale.add(item.id);
+      return { ...item, status: "pending", hash: null, approval: undefined };
+    }
+    return item;
   });
-  if (!seen) throw new Error(`Shot not found: ${id}`);
   return { ...project, shots };
 }
 

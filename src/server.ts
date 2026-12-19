@@ -63,7 +63,7 @@ function startRun(root: string, shotIds?: string[]): void {
   void (async () => {
     try {
       const project = await loadProject(root);
-      await runProject(project, { root, shotIds });
+      await runProject(project, { root, shotIds, force: Boolean(shotIds?.length) });
     } catch (err) {
       console.error("[dream-video] run failed:", err instanceof Error ? err.message : err);
     } finally {
@@ -113,8 +113,10 @@ export function serve(options: ServeOptions): Promise<{ port: number; close: () 
     const path = url.pathname;
 
     if (req.method === "GET" && path === "/") {
+      // A redirect can arrive before the first "running" write reaches disk.
+      const busy = running;
       const project = await loadProject(root);
-      const html = renderPage(project, root);
+      const html = renderPage(project, root, busy || running);
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
@@ -132,6 +134,12 @@ export function serve(options: ServeOptions): Promise<{ port: number; close: () 
 
     if (req.method === "GET" && path.startsWith("/assets/")) {
       await serveAsset(root, path.slice("/assets/".length), res);
+      return;
+    }
+
+    if (req.method === "POST" && running) {
+      res.writeHead(409, { "Content-Type": "text/plain" });
+      res.end("Generation in progress. Refresh after it finishes before editing.");
       return;
     }
 

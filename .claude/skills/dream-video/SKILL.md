@@ -2,7 +2,7 @@
 name: dream-video
 description: >
   Operate DreamVideo: storyboard → scenes → first/mid/last frames →
-  Dreamina Seedance or Grok video, with Codex or Grok stills. Use when the user mentions
+  Dreamina Seedance or Grok video, with Dreamina, Codex or Grok stills. Use when the user mentions
   DreamVideo, dream video, dream-video storyboard, short video canvas, scene frames,
   reference_to_video, codex storyboard, or runs /dream-video. Also when scaffolding
   multi-panel boards, 6s scene videos, or continuing a visual story with style refs.
@@ -24,7 +24,7 @@ Work from the package root (e.g. `dream-video/`).
 2. **Never invent infra.** No tunnels, no public PUT servers, no `--yolo` with a
    shell to “just make the video appear.” See `docs/zdr.md`.
 3. **Narrow tools only.** Generation goes through the canvas runner (Dreamina:
-   explicit `multimodal2video`; Grok: `image_gen` / `reference_to_video`; Codex: constrained `codex exec`). Do not
+   explicit `text2image`, `image2image`, `multimodal2video`; Grok: `image_gen` / `reference_to_video`; Codex: constrained `codex exec`). Do not
    hand the model a free terminal for media jobs.
 4. **Video duration is only 6 or 10 seconds.** Long stories = multiple scenes.
 
@@ -80,10 +80,10 @@ to refresh.
 
 ### 2. Storyboard (master board)
 
-Prefer **Codex** for multi-panel boards when the user wants that; otherwise Grok.
+Use Dreamina by default. Codex and Grok are optional alternatives.
 
 ```bash
-npm run dream-video -- add image --provider codex --aspect 16:9 --id img-1 \
+npm run dream-video -- add image --provider dreamina --aspect 16:9 --id img-1 \
   --prompt "ONE single image: N-panel storyboard grid … consistent character … style … NO text, NO watermark"
 npm run dream-video -- storyboard set img-1
 ```
@@ -99,7 +99,7 @@ User generates the board in the UI (or `dream-video run --shot img-1` if asked).
 ### 3. Scenes (3 frames + video)
 
 ```bash
-npm run dream-video -- scene add --name "Ride and trip" --panels 1-4 --provider codex --video-provider dreamina --duration 6
+npm run dream-video -- scene add --name "Ride and trip" --panels 1-4 --provider dreamina --video-provider dreamina --duration 6
 ```
 
 Optional overrides: `--first-prompt`, `--middle-prompt`, `--last-prompt`,
@@ -115,9 +115,12 @@ continuing a story — style will drift.
 ### 4. User generates
 
 Order in UI / run:
-1. Storyboard ready
-2. Scene frames (first, mid, last)
-3. Scene video
+1. Show the generated storyboard. Wait for the user to approve it before
+   `npm run dream-video -- storyboard confirm img-1`.
+2. Generate the first, middle and last frames. Review them together with
+   `npm run dream-video -- video review vid-1`.
+3. Only after the user approves the frames and settings, use
+   `npm run dream-video -- video confirm vid-1`. Generation is a separate action.
 
 Status: `npm run dream-video -- status`.
 
@@ -143,7 +146,7 @@ Clear beats, no on-screen text.
 ### Continuity / next board
 
 ```bash
-npm run dream-video -- add image --provider codex --refs img-1 --prompt "ONE image, 4-panel grid, CONTINUATION of attached board…"
+npm run dream-video -- add image --provider dreamina --refs img-1 --prompt "ONE image, 4-panel grid, CONTINUATION of attached board…"
 ```
 
 ## Commands cheat sheet
@@ -153,7 +156,7 @@ npm run dream-video -- add image --provider codex --refs img-1 --prompt "ONE ima
 | `dream-video init [name]` | Create `canvas/project.json` |
 | `dream-video storyboard set <img-id>` | Mark master board |
 | `dream-video scene add --name … [--panels …]` | Scaffold 3 frames + video |
-| `dream-video add image … [--provider codex\|grok] [--refs a,b]` | Free image |
+| `dream-video add image … [--provider dreamina\|codex\|grok] [--refs a,b]` | Free image |
 | `dream-video add video --from <id> [--provider dreamina\|grok] [--refs a,b] [--duration 6\|10]` | Free video |
 | `dream-video set <id> --prompt …` | Edit prompt (marks pending) |
 | `dream-video rm <id>` | Remove shot (blocked if scene-wired) |
