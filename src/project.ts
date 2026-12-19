@@ -21,6 +21,7 @@ import {
   type Scene,
   type Shot,
   type VideoProvider,
+  type VideoGenerationSettings,
 } from "./types.ts";
 
 export const PROJECT_DIRNAME = "canvas";
@@ -39,7 +40,7 @@ export function assetsDir(root: string): string {
   return join(projectDir(root), ASSETS_DIRNAME);
 }
 
-/** Bring older projects up to v4 (storyboard/scenes + explicit video provider). */
+/** Bring older projects up to v5 (explicit human review gates). */
 export function migrateProject(raw: unknown): Project {
   const p = raw as Partial<Project> & { version?: number; shots?: Shot[] };
   if (!p || !Array.isArray(p.shots)) {
@@ -57,7 +58,7 @@ export function migrateProject(raw: unknown): Project {
   return {
     ...base,
     ...p,
-    version: 4,
+    version: 5,
     name: typeof p.name === "string" ? p.name : base.name,
     shots,
     storyboardId: p.storyboardId ?? null,
@@ -158,7 +159,7 @@ export function addImageShot(project: Project, options: AddImageOptions): {
     kind: "image",
     prompt: options.prompt,
     aspect: options.aspect ?? "9:16",
-    provider: options.provider ?? "grok",
+    provider: options.provider ?? "dreamina",
     ...(refs.length ? { refs } : {}),
     ...(options.role ? { role: options.role } : {}),
     ...(options.frame ? { frame: options.frame } : {}),
@@ -237,7 +238,12 @@ export function setStoryboard(project: Project, imageId: string): Project {
   const shots = project.shots.map((s) => {
     if (s.kind !== "image") return s;
     if (s.id === imageId) {
-      return { ...s, role: "storyboard" as const, updatedAt: new Date().toISOString() };
+      return {
+        ...s,
+        role: "storyboard" as const,
+        approval: undefined,
+        updatedAt: new Date().toISOString(),
+      };
     }
     if (s.role === "storyboard") {
       const { role: _r, ...rest } = s;
@@ -246,6 +252,80 @@ export function setStoryboard(project: Project, imageId: string): Project {
     return s;
   });
   return { ...project, shots, storyboardId: imageId };
+}
+
+function isCurrentReadyAsset(project: Project, shot: Shot): boolean {
+  return Boolean(
+    shot.status === "ready" &&
+      shot.asset &&
+      shot.hash &&
+      shot.hash === shotHash(project, shot),
+  );
+}
+
+export function confirmStoryboard(project: Project, imageId?: string): Project {
+  const id = imageId ?? project.storyboardId;
+  if (!id) throw new Error("No storyboard set to confirm.");
+  const shot = findShot(project, id);
+  if (!shot || shot.kind !== "image" || shot.role !== "storyboard") {
+    throw new Error(`Storyboard shot not found: ${id}`);
+  }
+  if (!isCurrentReadyAsset(project, shot)) {
+    throw new Error(`Storyboard ${id} must be generated and current before confirmation.`);
+  }
+  return updateShot(project, id, {
+    approval: { hash: shot.hash!, confirmedAt: new Date().toISOString() },
+  });
+}
+
+export function isStoryboardConfirmed(project: Project): boolean {
+  if (!project.storyboardId) return false;
+  const shot = findShot(project, project.storyboardId);
+  return Boolean(
+    shot &&
+      shot.kind === "image" &&
+      isCurrentReadyAsset(project, shot) &&
+      shot.approval?.hash === shot.hash,
+  );
+}
+
+export function confirmVideo(
+  project: Project,
+  videoId: string,
+  settings: VideoGenerationSettings,
+): Project {
+  const shot = findShot(project, videoId);
+  if (!shot || shot.kind !== "video") throw new Error(`Video shot not found: ${videoId}`);
+  const frames = [shot.from, ...(shot.refs ?? [])];
+  const unready = frames.filter((id) => {
+    const frame = findShot(project, id);
+    return !frame || frame.kind !== "image" || !isCurrentReadyAsset(project, frame);
+  });
+  if (unready.length > 0) {
+    throw new Error(`Video frames must be generated and current before confirmation: ${unready.join(", ")}`);
+  }
+  if (settings.provider !== shot.provider || settings.duration !== shot.duration) {
+    throw new Error("Video settings do not match the current video shot.");
+  }
+  return updateShot(project, videoId, {
+    approval: {
+      hash: shotHash(project, shot),
+      confirmedAt: new Date().toISOString(),
+      settings,
+    },
+  });
+}
+
+export function isVideoConfirmed(
+  project: Project,
+  shot: Shot & { kind: "video" },
+  settings: VideoGenerationSettings,
+): boolean {
+  return Boolean(
+    shot.approval?.hash === shotHash(project, shot) &&
+      shot.approval.settings &&
+      JSON.stringify(shot.approval.settings) === JSON.stringify(settings),
+  );
 }
 
 export interface AddSceneOptions {
@@ -284,24 +364,45 @@ export function addScene(
   }
 
   const sceneId = nextSceneId(project);
-  const provider = options.provider ?? "codex";
+  const provider = options.provider ?? "dreamina";
   const aspect = options.aspect ?? board.aspect;
   const panels = options.panels ?? "";
-  const panelNote = panels ? ` (storyboard panels ${panels})` : "";
   const name = options.name;
+  const duration = options.duration ?? 6;
+  const panelNote = panels ? `，对应图一中的故事板分镜 ${panels}` : "";
+  const frameBase =
+    `图一是本项目的主故事板。保持图一中的人物身份、外貌、发型、服装、道具、` +
+    `场景设定、画面风格、色彩和光线一致；不要保留多格排版，只生成一张独立画面。`;
 
   const defaultFirst =
     options.firstPrompt ??
-    `SINGLE cinematic frame (NOT multi-panel), same style as the attached storyboard. FIRST FRAME of scene "${name}"${panelNote}. Full shot of the OPENING beat of this scene only. Match character and world from the storyboard. NO text, NO watermark.`;
+    `${frameBase}生成用于短视频场景「${name}」的电影分镜首帧${panelNote}。` +
+      `画面表现该场景的开场时刻，主体、动作和环境遵循图一的叙事，构图清晰，` +
+      `人物关系明确。画面中不出现文字、字幕、标识或水印。`;
   const defaultMiddle =
     options.middlePrompt ??
-    `SINGLE cinematic frame (NOT multi-panel), same style as the attached storyboard. MIDDLE FRAME of scene "${name}"${panelNote}. Full shot of the MID beat of this scene only. Match character and world from the storyboard. NO text, NO watermark.`;
+    `${frameBase}生成用于短视频场景「${name}」的电影分镜中间帧${panelNote}。` +
+      `在保持主体和环境连续的前提下，将人物动作与剧情推进到该场景的中段，` +
+      `构图清晰，动作状态明确。画面中不出现文字、字幕、标识或水印。`;
   const defaultLast =
     options.lastPrompt ??
-    `SINGLE cinematic frame (NOT multi-panel), same style as the attached storyboard. LAST FRAME of scene "${name}"${panelNote}. Full shot of the ENDING beat of this scene only. Match character and world from the storyboard. NO text, NO watermark.`;
+    `${frameBase}生成用于短视频场景「${name}」的电影分镜尾帧${panelNote}。` +
+      `画面表现该场景动作与剧情完成后的收尾时刻，主体状态和空间关系清楚，` +
+      `适合作为视频结束画面。画面中不出现文字、字幕、标识或水印。`;
+  const timeline =
+    duration === 6
+      ? `0–2 秒：从图一的构图和人物状态开始；2–4 秒：动作自然推进并到达图二的中间状态；` +
+        `4–6 秒：继续完成动作并到达图三的收尾状态，最后 0.5 秒稳定停留。`
+      : `0–3 秒：从图一的构图和人物状态开始；3–7 秒：动作自然推进并到达图二的中间状态；` +
+        `7–10 秒：继续完成动作并到达图三的收尾状态，最后 1 秒稳定停留。`;
   const defaultVideo =
     options.videoPrompt ??
-    `Animate a continuous ${options.duration ?? 6}-second shot using three reference stills IN ORDER: first = start of scene "${name}", second = middle, third = end. Morph smoothly first→mid→last. Match characters and world from the stills. Clear beats, no on-screen text.`;
+    `生成一段 ${duration} 秒的连续电影镜头，内容为场景「${name}」。` +
+      `图一规定首帧的构图、人物和场景；图二规定中段的动作状态；图三规定尾帧的构图和人物状态。` +
+      `全程保持三张参考图中的人物身份、外貌、服装、道具、场景、画风、色彩和光线连续一致。` +
+      timeline +
+      `镜头运动平滑稳定，动作衔接自然并符合物理规律，不要把三张图做成拼贴、幻灯片或生硬切换。` +
+      `画面中不出现文字、字幕、标识或水印。`;
 
   let next = project;
   let firstId: string;
@@ -354,7 +455,7 @@ export function addScene(
       from: firstId,
       provider: options.videoProvider ?? "dreamina",
       refs: [middleId, lastId],
-      duration: options.duration ?? 6,
+      duration,
       sceneId,
     });
     next = r.project;

@@ -11,7 +11,7 @@
 
 export type Aspect = "9:16" | "1:1" | "16:9" | "4:3" | "3:4";
 
-export type ImageProvider = "grok" | "codex";
+export type ImageProvider = "dreamina" | "grok" | "codex";
 export type VideoProvider = "dreamina" | "grok";
 
 /**
@@ -34,7 +34,20 @@ export interface BaseShot {
   message: string | null;
   /** Hash of the inputs that produced `asset`, for skip-if-unchanged. */
   hash: string | null;
+  /** Human approval bound to the exact inputs (and video runtime settings). */
+  approval?: {
+    hash: string;
+    confirmedAt: string;
+    settings?: VideoGenerationSettings;
+  };
   updatedAt: string;
+}
+
+export interface VideoGenerationSettings {
+  provider: VideoProvider;
+  model: string;
+  resolution: string;
+  duration: 6 | 10;
 }
 
 export interface ImageShot extends BaseShot {
@@ -87,8 +100,8 @@ export interface Scene {
 }
 
 export interface Project {
-  /** 4 = video shots carry an explicit provider. */
-  version: 4;
+  /** 5 = storyboard and video generation require explicit human approval. */
+  version: 5;
   name: string;
   shots: Shot[];
   /** Master multi-panel board shot id, or null if not set. */
@@ -109,7 +122,7 @@ export function isVideoShot(shot: Shot): shot is VideoShot {
 export function emptyProject(name = "Untitled canvas"): Project {
   const now = new Date().toISOString();
   return {
-    version: 4,
+    version: 5,
     name,
     shots: [],
     storyboardId: null,

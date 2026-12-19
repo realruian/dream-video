@@ -4,7 +4,16 @@
  */
 
 import type { Project, Scene, Shot } from "./types.ts";
-import { sceneShotIds } from "./project.ts";
+import {
+  isStoryboardConfirmed,
+  isVideoConfirmed,
+  sceneShotIds,
+} from "./project.ts";
+import {
+  dreaminaImageModel,
+  dreaminaVideoModel,
+} from "./dreamina.ts";
+import { currentVideoSettings, durationRecommendation } from "./review.ts";
 
 function escapeHtml(value: string): string {
   return value
@@ -48,6 +57,7 @@ button {
 }
 button:hover { border-color: #3d4859; }
 button.primary { background: var(--accent); border-color: transparent; font-weight: 650; }
+button:disabled { cursor: not-allowed; opacity: 0.45; }
 main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 64px; }
 .hint {
   margin: 0 0 18px; padding: 10px 14px; border: 1px solid var(--line);
@@ -119,6 +129,11 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
   background: #1a1420; border: 1px solid #3a2a33; color: #ffb3bf; white-space: pre-wrap;
 }
 .msg.blocked { background: #1e1a12; border-color: #3d3520; color: #ffd48a; }
+.review {
+  padding: 10px; border-radius: 9px; font-size: 12px;
+  background: #111827; border: 1px solid #334155; color: #cbd5e1;
+}
+.review.confirmed { background: #102019; border-color: #24543c; color: #9be7bd; }
 .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
 code { font-size: 12px; background: #1c2230; padding: 2px 6px; border-radius: 4px; }
 label.sub { display: block; margin-bottom: 4px; }
@@ -153,10 +168,16 @@ function imageCard(shot: Shot & { kind: "image" }, title?: string): string {
         : "Image";
   const refs = shot.refs?.length ? `<span class="sub">refs ${escapeHtml(shot.refs.join(", "))}</span>` : "";
   const boardClass = shot.role === "storyboard" ? " storyboard-node" : "";
+  const providerLabel =
+    shot.provider === "dreamina"
+      ? `Dreamina · Image ${dreaminaImageModel()}`
+      : shot.provider === "codex"
+        ? "Codex"
+        : "Grok";
   return `
 <article class="node image${boardClass}" id="node-${escapeHtml(shot.id)}">
   <div class="node-header">
-    <span class="kind">${escapeHtml(title ?? role)} · ${escapeHtml(shot.provider === "codex" ? "Codex" : "Grok")}</span>
+    <span class="kind">${escapeHtml(title ?? role)} · ${escapeHtml(providerLabel)}</span>
     <span class="id">${escapeHtml(shot.id)}</span>
     ${badge(shot)}
     <span class="sub">${escapeHtml(shot.aspect)}</span>
@@ -170,6 +191,7 @@ function imageCard(shot: Shot & { kind: "image" }, title?: string): string {
       <div class="row" style="margin-top:8px">
         <label class="sub" for="prov-${escapeHtml(shot.id)}">Provider</label>
         <select id="prov-${escapeHtml(shot.id)}" name="provider">
+          <option value="dreamina"${shot.provider === "dreamina" ? " selected" : ""}>Dreamina · Image ${escapeHtml(dreaminaImageModel())}</option>
           <option value="grok"${shot.provider === "grok" ? " selected" : ""}>Grok</option>
           <option value="codex"${shot.provider === "codex" ? " selected" : ""}>Codex</option>
         </select>
@@ -188,10 +210,17 @@ function imageCard(shot: Shot & { kind: "image" }, title?: string): string {
 </article>`;
 }
 
-function videoCard(shot: Shot & { kind: "video" }): string {
+function videoCard(
+  project: Project,
+  shot: Shot & { kind: "video" },
+  scene?: Scene,
+): string {
   const frames = [shot.from, ...(shot.refs ?? [])];
+  const settings = currentVideoSettings(shot);
+  const recommendation = durationRecommendation(scene);
+  const confirmed = isVideoConfirmed(project, shot, settings);
   const providerLabel =
-    shot.provider === "dreamina" ? "Dreamina · Seedance 2.5" : "Grok";
+    shot.provider === "dreamina" ? `Dreamina · ${dreaminaVideoModel()}` : "Grok";
   const framesLabel = frames.length
     ? `frames ${escapeHtml(frames.join(" → "))}`
     : `from ${escapeHtml(shot.from)}`;
@@ -205,17 +234,30 @@ function videoCard(shot: Shot & { kind: "video" }): string {
   </div>
   <div class="node-body">
     ${media(shot)}
+    <div class="review${confirmed ? " confirmed" : ""}">
+      <strong>${confirmed ? "✓ 视频设置已确认" : "生成前需要确认"}</strong><br>
+      当前设置：${escapeHtml(settings.provider)} · ${escapeHtml(settings.model)} ·
+      ${escapeHtml(settings.resolution)} · ${settings.duration} 秒<br>
+      参考帧：${escapeHtml(frames.join(" → "))}<br>
+      推荐：${recommendation.duration} 秒。${escapeHtml(recommendation.note)}
+    </div>
     <form method="post" action="/shot/${encodeURIComponent(shot.id)}/prompt">
       <label class="sub" for="p-${escapeHtml(shot.id)}">Motion prompt</label>
       <textarea id="p-${escapeHtml(shot.id)}" name="prompt">${escapeHtml(shot.prompt)}</textarea>
       <div class="row" style="margin-top:8px">
         <label class="sub" for="prov-${escapeHtml(shot.id)}">Provider</label>
         <select id="prov-${escapeHtml(shot.id)}" name="provider">
-          <option value="dreamina"${shot.provider === "dreamina" ? " selected" : ""}>Dreamina · Seedance 2.5</option>
+          <option value="dreamina"${shot.provider === "dreamina" ? " selected" : ""}>Dreamina · ${escapeHtml(dreaminaVideoModel())}</option>
           <option value="grok"${shot.provider === "grok" ? " selected" : ""}>Grok</option>
         </select>
+        <label class="sub" for="dur-${escapeHtml(shot.id)}">Duration</label>
+        <select id="dur-${escapeHtml(shot.id)}" name="duration">
+          <option value="6"${shot.duration === 6 ? " selected" : ""}>6 seconds</option>
+          <option value="10"${shot.duration === 10 ? " selected" : ""}>10 seconds</option>
+        </select>
         <button type="submit">Save</button>
-        <button type="submit" class="primary" formaction="/shot/${encodeURIComponent(shot.id)}/run">
+        <button type="submit" formaction="/shot/${encodeURIComponent(shot.id)}/confirm">Confirm settings</button>
+        <button type="submit" class="primary" formaction="/shot/${encodeURIComponent(shot.id)}/run"${confirmed ? "" : " disabled"}>
           ${shot.asset ? "Re-animate" : "Animate"}
         </button>
       </div>
@@ -276,7 +318,7 @@ function sceneSection(project: Project, scene: Scene): string {
       <div>
         ${
           video?.kind === "video"
-            ? videoCard(video)
+            ? videoCard(project, video, scene)
             : `<div class="sub">missing ${escapeHtml(scene.videoId)}</div>`
         }
       </div>
@@ -303,7 +345,7 @@ export function renderPage(project: Project, root: string): string {
       summary,
       refresh,
       `<p class="empty">No shots yet.<br><br>
-       <code>dream-video add image --prompt "8-panel storyboard…" --provider codex</code><br>
+       <code>dream-video add image --prompt "用于短片的 8 格电影故事板。主体、动作、环境、风格、色彩、光影、构图……" --provider dreamina</code><br>
        <code>dream-video storyboard set img-1</code><br>
        <code>dream-video scene add --name "Ride" --panels 1-4</code></p>`,
     );
@@ -322,7 +364,18 @@ export function renderPage(project: Project, root: string): string {
           <h2>Storyboard</h2>
           <span class="sub">${escapeHtml(board.id)} · master multi-panel board</span>
         </div>
-        <div class="section-body">${imageCard(board, "Storyboard")}</div>
+        <div class="section-body">
+          ${imageCard(board, "Storyboard")}
+          <div class="review${isStoryboardConfirmed(project) ? " confirmed" : ""}" style="margin-top:12px">
+            <strong>${isStoryboardConfirmed(project) ? "✓ 故事版已确认" : "请先审阅故事版"}</strong><br>
+            确认人物、剧情顺序、分镜数量和场景安排后，才能生成场景关键帧。
+            ${
+              isStoryboardConfirmed(project)
+                ? ""
+                : `<form method="post" action="/storyboard/confirm" style="margin-top:8px"><button type="submit"${board.status === "ready" ? "" : " disabled"}>Confirm storyboard</button></form>`
+            }
+          </div>
+        </div>
       </section>`
     : `<section class="section storyboard">
         <div class="section-head"><h2>Storyboard</h2>
@@ -341,7 +394,7 @@ export function renderPage(project: Project, root: string): string {
           <div class="section-body" style="display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">
             ${orphans
               .map((s) =>
-                s.kind === "image" ? imageCard(s) : videoCard(s),
+                s.kind === "image" ? imageCard(s) : videoCard(project, s),
               )
               .join("\n")}
           </div>
@@ -379,13 +432,12 @@ ${refresh}
   <span class="sub">${project.scenes.length} scene(s)</span>
   <span class="grow"></span>
   <span class="sub">${escapeHtml(root)}</span>
-  <form method="post" action="/run"><button type="submit" class="primary">Run pending</button></form>
+  <form method="post" action="/run"><button type="submit" class="primary">Run confirmed stage</button></form>
 </header>
 <main>
   <p class="hint">
-    <strong>Storyboard</strong> = full multi-panel bible.
-    <strong>Scene</strong> = one ~6s beat with <em>first / middle / last</em> frames
-    (style-locked to the storyboard) → one Dreamina Seedance or Grok video.
+    流程：生成并确认 <strong>Storyboard</strong> → 生成场景首／中／尾帧 →
+    检查推荐时长、模型、分辨率、Prompt 和参考帧并确认 → 生成视频。
   </p>
   ${body}
 </main>

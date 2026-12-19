@@ -13,6 +13,8 @@ import {
   addImageShot,
   addScene,
   addVideoShot,
+  confirmStoryboard,
+  confirmVideo,
   initProject,
   loadProject,
   removeShot,
@@ -21,6 +23,7 @@ import {
   shotHash,
   updateShot,
 } from "./project.ts";
+import { currentVideoSettings, durationRecommendation } from "./review.ts";
 import { runProject, type RunEvent } from "./runner.ts";
 import { serve } from "./server.ts";
 import type { Aspect, ImageProvider, Project, VideoProvider } from "./types.ts";
@@ -73,7 +76,7 @@ function openBrowser(url: string): void {
 }
 
 const ASPECTS: Aspect[] = ["9:16", "1:1", "16:9", "4:3", "3:4"];
-const IMAGE_PROVIDERS: ImageProvider[] = ["grok", "codex"];
+const IMAGE_PROVIDERS: ImageProvider[] = ["dreamina", "grok", "codex"];
 const VIDEO_PROVIDERS: VideoProvider[] = ["dreamina", "grok"];
 
 interface Args {
@@ -132,17 +135,21 @@ Structure
 Usage
   dream-video init [name]                          Create canvas/project.json
   dream-video storyboard set <image-id>            Mark image as master storyboard
+  dream-video storyboard confirm [image-id]        Confirm the generated storyboard
   dream-video scene add --name <text>              Scaffold scene (3 frames + video)
-        [--panels 1-4] [--provider codex|grok]
+        [--panels 1-4] [--provider dreamina|codex|grok]
         [--video-provider dreamina|grok]
         [--duration 6|10] [--storyboard <id>]
   dream-video add image --prompt <text>            Add a free image shot
         [--aspect 9:16|1:1|16:9|4:3|3:4]
-        [--provider grok|codex] [--id <id>]
+        [--provider dreamina|codex|grok] [--id <id>]
         [--refs img-1,img-2]
   dream-video add video --from <id> --prompt <t>   Add a free video shot
         [--provider dreamina|grok] [--duration 6|10]
         [--id <id>] [--refs img-1]
+  dream-video video review <id>                    Show settings and recommendation
+  dream-video video confirm <id>                   Confirm settings before generation
+        [--duration 6|10] [--provider dreamina|grok]
   dream-video set <id> --prompt <text>             Rewrite a prompt (marks it pending)
   dream-video rm <id>                              Remove a shot
   dream-video run [--shot <id>] [--force]          Generate pending shots
@@ -153,7 +160,7 @@ Global
   --root <dir>   Project root (default: cwd)
   --json         Machine-readable output
 
-Dreamina video (default): dreamina login  (Seedance 2.5 requires VIP)
+Dreamina image + video (default): dreamina login  (Seedance 2.5 requires VIP)
 
 Grok video needs an account permission (once per user):
   grok            # interactive TUI
@@ -191,6 +198,7 @@ function printProject(project: Project, json: boolean): void {
     if (shot.kind === "image" && shot.frame) detail += ` [${shot.frame}]`;
     if (shot.kind === "image" && shot.refs?.length) detail += ` refs:${shot.refs.join(",")}`;
     if (shot.kind === "video" && shot.refs?.length) detail += ` + ${shot.refs.join(",")}`;
+    if (shot.approval) detail += " [confirmed]";
     const stale =
       shot.status === "ready" && shot.hash !== shotHash(project, shot) ? " (stale)" : "";
     console.log(
@@ -223,20 +231,94 @@ async function main(argv: string[]): Promise<number> {
         console.log(`Created ${root}/canvas/project.json`);
         console.log("");
         console.log("Flow: storyboard image → dream-video storyboard set <id> → dream-video scene add --name …");
-        console.log("Video: dreamina login (Seedance 2.5 VIP), or Grok via --video-provider grok");
+        console.log("Default: Dreamina 5.0 images → Seedance 2.5 video (run dreamina login first)");
       }
       return 0;
     }
 
     case "storyboard": {
       const sub = args.positional[1];
-      if (sub !== "set") throw new UsageError("Usage: dream-video storyboard set <image-id>");
       const imageId = args.positional[2];
-      if (!imageId) throw new UsageError("Usage: dream-video storyboard set <image-id>");
-      const project = setStoryboard(await loadProject(root), imageId);
+      if (sub === "set") {
+        if (!imageId) throw new UsageError("Usage: dream-video storyboard set <image-id>");
+        const project = setStoryboard(await loadProject(root), imageId);
+        await saveProject(root, project);
+        if (json) console.log(JSON.stringify({ ok: true, storyboardId: imageId }, null, 2));
+        else console.log(`Storyboard set to ${imageId}. Generate and review it before confirmation.`);
+        return 0;
+      }
+      if (sub === "confirm") {
+        const project = confirmStoryboard(await loadProject(root), imageId);
+        await saveProject(root, project);
+        if (json) console.log(JSON.stringify({ ok: true, storyboardId: imageId ?? project.storyboardId }, null, 2));
+        else console.log(`Storyboard ${imageId ?? project.storyboardId} confirmed.`);
+        return 0;
+      }
+      throw new UsageError("Usage: dream-video storyboard <set|confirm> [image-id]");
+    }
+
+    case "video": {
+      const sub = args.positional[1];
+      const id = args.positional[2];
+      if (!id || (sub !== "review" && sub !== "confirm")) {
+        throw new UsageError("Usage: dream-video video <review|confirm> <video-id>");
+      }
+      let project = await loadProject(root);
+      let shot = project.shots.find((candidate) => candidate.id === id);
+      if (!shot || shot.kind !== "video") throw new UsageError(`Video shot not found: ${id}`);
+      if (sub === "confirm") {
+        const providerRaw = str(args, "provider") as VideoProvider | undefined;
+        if (providerRaw && !VIDEO_PROVIDERS.includes(providerRaw)) {
+          throw new UsageError(`--provider must be one of ${VIDEO_PROVIDERS.join(", ")}`);
+        }
+        const durationRaw = str(args, "duration");
+        if (durationRaw && durationRaw !== "6" && durationRaw !== "10") {
+          throw new UsageError("--duration must be 6 or 10");
+        }
+        if (providerRaw || durationRaw) {
+          project = updateShot(project, id, {
+            ...(providerRaw ? { provider: providerRaw } : {}),
+            ...(durationRaw ? { duration: Number(durationRaw) as 6 | 10 } : {}),
+            status: "pending",
+          });
+          shot = project.shots.find((candidate) => candidate.id === id)!;
+        }
+      }
+      if (shot.kind !== "video") throw new UsageError(`Video shot not found: ${id}`);
+      const scene = project.scenes.find((candidate) => candidate.videoId === id);
+      const settings = currentVideoSettings(shot);
+      const recommendation = durationRecommendation(scene);
+      if (sub === "review") {
+        const result = {
+          ok: true,
+          videoId: id,
+          frames: [shot.from, ...(shot.refs ?? [])],
+          settings,
+          recommendedDuration: recommendation.duration,
+          recommendation: recommendation.note,
+          prompt: shot.prompt,
+        };
+        if (json) console.log(JSON.stringify(result, null, 2));
+        else {
+          console.log(`${id} video review`);
+          console.log(`  frames:     ${result.frames.join(" → ")}`);
+          console.log(`  provider:   ${settings.provider}`);
+          console.log(`  model:      ${settings.model}`);
+          console.log(`  resolution: ${settings.resolution}`);
+          console.log(`  duration:   ${settings.duration}s (recommended: ${recommendation.duration}s)`);
+          console.log(`  note:       ${recommendation.note}`);
+          console.log(`  prompt:     ${shot.prompt}`);
+        }
+        return 0;
+      }
+      project = confirmVideo(project, id, settings);
       await saveProject(root, project);
-      if (json) console.log(JSON.stringify({ ok: true, storyboardId: imageId }, null, 2));
-      else console.log(`Storyboard set to ${imageId}`);
+      if (json) console.log(JSON.stringify({ ok: true, videoId: id, settings, recommendation }, null, 2));
+      else {
+        console.log(`Video ${id} confirmed for generation.`);
+        console.log(`  ${settings.provider} · ${settings.model} · ${settings.resolution} · ${settings.duration}s`);
+        console.log(`  recommendation: ${recommendation.note}`);
+      }
       return 0;
     }
 
@@ -245,7 +327,7 @@ async function main(argv: string[]): Promise<number> {
       if (sub !== "add") throw new UsageError("Usage: dream-video scene add --name <text> …");
       const name = str(args, "name");
       if (!name) throw new UsageError("--name is required");
-      const provider = (str(args, "provider") ?? "codex") as ImageProvider;
+      const provider = (str(args, "provider") ?? "dreamina") as ImageProvider;
       if (!IMAGE_PROVIDERS.includes(provider)) {
         throw new UsageError(`--provider must be one of ${IMAGE_PROVIDERS.join(", ")}`);
       }
@@ -300,7 +382,7 @@ async function main(argv: string[]): Promise<number> {
         if (!ASPECTS.includes(aspect)) {
           throw new UsageError(`--aspect must be one of ${ASPECTS.join(", ")}`);
         }
-        const provider = (str(args, "provider") ?? "grok") as ImageProvider;
+        const provider = (str(args, "provider") ?? "dreamina") as ImageProvider;
         if (!IMAGE_PROVIDERS.includes(provider)) {
           throw new UsageError(`--provider must be one of ${IMAGE_PROVIDERS.join(", ")}`);
         }

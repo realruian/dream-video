@@ -9,11 +9,13 @@
 import { copyFile, mkdir } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { generateImageWithCodex } from "./codex.ts";
-import { animateWithDreamina } from "./dreamina.ts";
+import { animateWithDreamina, generateImageWithDreamina } from "./dreamina.ts";
 import { animateImage, generateImage } from "./grok.ts";
 import {
   assetsDir,
   findShot,
+  isStoryboardConfirmed,
+  isVideoConfirmed,
   needsRun,
   pendingShots,
   projectDir,
@@ -23,6 +25,7 @@ import {
 } from "./project.ts";
 import { ASSETS_DIRNAME } from "./project.ts";
 import type { Project, Shot } from "./types.ts";
+import { currentVideoSettings } from "./review.ts";
 
 export interface RunEvent {
   shotId: string;
@@ -98,22 +101,29 @@ async function runImageShot(
   }
 
   const result =
-    shot.provider === "codex"
-      ? await generateImageWithCodex({
+    shot.provider === "dreamina"
+      ? await generateImageWithDreamina({
           prompt: shot.prompt,
-          aspect: shot.aspect,
-          workDir: assetsDir(root),
-          outPath: join(assetsDir(root), `${shot.id}.png`),
-          referenceImagePaths: refPaths,
-        })
-      : await generateImage({
-          prompt:
-            refPaths.length > 0
-              ? `${shot.prompt}\n\nVisual continuity: match character and style of prior board(s) at: ${refPaths.join(", ")}`
-              : shot.prompt,
+          imagePaths: refPaths,
           aspect: shot.aspect,
           cwd: projectDir(root),
-        });
+        })
+      : shot.provider === "codex"
+        ? await generateImageWithCodex({
+            prompt: shot.prompt,
+            aspect: shot.aspect,
+            workDir: assetsDir(root),
+            outPath: join(assetsDir(root), `${shot.id}.png`),
+            referenceImagePaths: refPaths,
+          })
+        : await generateImage({
+            prompt:
+              refPaths.length > 0
+                ? `${shot.prompt}\n\nVisual continuity: match character and style of prior board(s) at: ${refPaths.join(", ")}`
+                : shot.prompt,
+            aspect: shot.aspect,
+            cwd: projectDir(root),
+          });
 
   if (!result.ok || !result.mediaPath) {
     return {
@@ -130,8 +140,8 @@ async function runImageShot(
     };
   }
 
-  // Codex may have already written into assets/; still normalize via adoptMedia
-  // so the extension matches what was produced.
+  // A provider may already have written into assets/; still normalize via
+  // adoptMedia so the extension matches what was actually produced.
   const asset = await adoptMedia(root, shot.id, result.mediaPath);
   const next = updateShot(project, shot.id, {
     status: "ready",
@@ -253,6 +263,24 @@ export async function runProject(
     const shot = findShot(project, candidate.id);
     if (!shot) continue;
 
+    let reviewMessage: string | null = null;
+    if (shot.kind === "image" && shot.role === "frame" && !isStoryboardConfirmed(project)) {
+      reviewMessage =
+        "Waiting for storyboard confirmation. Review it, then run `dream-video storyboard confirm`.";
+    } else if (
+      shot.kind === "video" &&
+      !isVideoConfirmed(project, shot, currentVideoSettings(shot))
+    ) {
+      reviewMessage =
+        `Waiting for video settings confirmation. Review duration, provider, model, resolution, ` +
+        `prompt and frames, then run \`dream-video video confirm ${shot.id}\`.`;
+    }
+    if (reviewMessage) {
+      summary.skipped += 1;
+      options.onEvent?.({ shotId: shot.id, status: "skipped", message: reviewMessage });
+      continue;
+    }
+
     if (!needsRun(project, shot, force)) {
       summary.skipped += 1;
       options.onEvent?.({ shotId: shot.id, status: "skipped" });
@@ -261,7 +289,11 @@ export async function runProject(
 
     project = await saveProject(
       options.root,
-      updateShot(project, shot.id, { status: "running", message: null }),
+      updateShot(project, shot.id, {
+        status: "running",
+        message: null,
+        approval: undefined,
+      }),
     );
     options.onEvent?.({ shotId: shot.id, status: "running" });
 

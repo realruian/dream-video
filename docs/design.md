@@ -4,8 +4,10 @@
 
 ## What this is
 
-DreamVideo is an agent-assisted workspace for making short videos with Dreamina
-Seedance 2.5 or Grok. An agent adds
+DreamVideo is an agent-assisted workspace for making short videos. Its default
+pipeline uses Dreamina 5.0 for storyboards and keyframes, then Dreamina
+Seedance 2.5 for video. Codex and Grok remain explicit fallback providers. An
+agent adds
 shots through a CLI and opens a pull request; a human reviews the result in a
 browser, fixes prompts, and re-runs what needs re-running.
 
@@ -19,7 +21,7 @@ rather than by discipline.
 - **Humans stay in the loop.** They review and steer: read prompts, edit them,
   approve, re-run. They do not author graph structure by hand.
 - **Open source.** No required infrastructure, no accounts, no hosted service.
-  `git clone`, `grok login`, go.
+  `git clone`, `dreamina login`, go.
 - **The PR is the artifact.** Project state is one readable, diffable file.
 
 ## Decisions
@@ -117,6 +119,7 @@ tests.
 | `project.ts` | Load/save `project.json`, mutate shots, hashing, skip logic |
 | `session-paths.ts` | Derive Grok's session dir; collect generated media |
 | `grok.ts` | The narrow doorway: one tool, no shell, structured result |
+| `dreamina.ts` | Dreamina text/image generation and Seedance video generation |
 | `runner.ts` | Orchestrate shots, own every filesystem decision |
 | `server.ts` | `dream-video serve` — HTTP, no framework |
 | `views.ts` | HTML strings |
@@ -130,9 +133,9 @@ agent: dream-video add image --prompt "..." --json
 
 agent: dream-video run --json
         └─> runner picks pending shots, images before videos
-             └─> grok.ts: one tool, chosen --session-id
-                  └─> agent generates into the session dir
-             └─> runner copies bytes to canvas/assets/<id>.jpg
+             └─> dreamina.ts: text2image or image2image, then multimodal2video
+                  └─> Dreamina CLI submits, polls, and downloads each result
+             └─> runner copies bytes to canvas/assets/<id>.<ext>
              └─> project.json (status: ready, hash: <inputs>)
 
 human: dream-video serve  →  reads project.json, renders HTML
@@ -166,7 +169,6 @@ not being retried, and parsing Grok's JSON output when it appends
 
 ## Not built yet
 
-- Codex image provider (stubbed, reports `blocked`)
 - ~~`CANVAS_UPLOAD_URL` / `CANVAS_S3_*` relay for ZDR teams~~ (implemented — R2)
 - Thumbnails — full-resolution images are served with `immutable` caching and
   `loading="lazy"`, which is sufficient at current shot counts

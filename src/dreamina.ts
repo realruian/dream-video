@@ -1,10 +1,10 @@
 /**
- * Video generation through the official Dreamina CLI.
+ * Image and video generation through the official Dreamina CLI.
  *
- * Seedance 2.5 accepts multiple image references, which maps directly to this
- * project's first / middle / last scene frames. The CLI owns authentication,
- * upload, polling, and download; this adapter only supplies explicit args and
- * returns the downloaded media path to the runner.
+ * Dreamina 5.0 generates storyboards and reference-aware scene frames.
+ * Seedance 2.5 then turns the first / middle / last frames into video. The CLI
+ * owns authentication, upload, polling, and download; this adapter only
+ * supplies explicit args and returns downloaded media paths to the runner.
  */
 
 import { spawn } from "node:child_process";
@@ -13,10 +13,33 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import type { GrokRunResult } from "./grok.ts";
 
-export const DREAMINA_BIN = process.env.CANVAS_DREAMINA_BIN ?? "dreamina";
-export const DREAMINA_MODEL = process.env.CANVAS_DREAMINA_MODEL ?? "seedance2.5";
-export const DREAMINA_RESOLUTION = process.env.CANVAS_DREAMINA_RESOLUTION ?? "720p";
+export const DEFAULT_DREAMINA_BIN = "dreamina";
+export const DEFAULT_DREAMINA_IMAGE_MODEL = "5.0";
+export const DEFAULT_DREAMINA_IMAGE_RESOLUTION = "2k";
+export const DEFAULT_DREAMINA_VIDEO_MODEL = "seedance2.5";
+export const DEFAULT_DREAMINA_VIDEO_RESOLUTION = "720p";
 
+export function dreaminaBin(): string {
+  return process.env.CANVAS_DREAMINA_BIN ?? DEFAULT_DREAMINA_BIN;
+}
+
+export function dreaminaImageModel(): string {
+  return process.env.CANVAS_DREAMINA_IMAGE_MODEL ?? DEFAULT_DREAMINA_IMAGE_MODEL;
+}
+
+export function dreaminaImageResolution(): string {
+  return process.env.CANVAS_DREAMINA_IMAGE_RESOLUTION ?? DEFAULT_DREAMINA_IMAGE_RESOLUTION;
+}
+
+export function dreaminaVideoModel(): string {
+  return process.env.CANVAS_DREAMINA_MODEL ?? DEFAULT_DREAMINA_VIDEO_MODEL;
+}
+
+export function dreaminaVideoResolution(): string {
+  return process.env.CANVAS_DREAMINA_RESOLUTION ?? DEFAULT_DREAMINA_VIDEO_RESOLUTION;
+}
+
+const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm"]);
 
 function pollSeconds(): number {
@@ -30,7 +53,8 @@ function execDreamina(
   timeoutMs: number,
 ): Promise<{ code: number; output: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(DREAMINA_BIN, args, {
+    const bin = dreaminaBin();
+    const child = spawn(bin, args, {
       cwd,
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -53,7 +77,7 @@ function execDreamina(
       if (message.includes("ENOENT")) {
         reject(
           new Error(
-            `Dreamina CLI not found ("${DREAMINA_BIN}"). Install it, put it on PATH, ` +
+            `Dreamina CLI not found ("${bin}"). Install it, put it on PATH, ` +
               `then run \`dreamina login\`. Override the binary with CANVAS_DREAMINA_BIN.`,
           ),
         );
@@ -74,8 +98,8 @@ export function extractDreaminaSubmitId(output: string): string | null {
   return match?.[1] ?? null;
 }
 
-export async function findNewestVideo(dir: string): Promise<string | null> {
-  const videos: Array<{ path: string; mtime: number }> = [];
+async function findNewestMedia(dir: string, extensions: Set<string>): Promise<string | null> {
+  const media: Array<{ path: string; mtime: number }> = [];
 
   async function walk(current: string): Promise<void> {
     let entries;
@@ -90,10 +114,10 @@ export async function findNewestVideo(dir: string): Promise<string | null> {
         await walk(path);
         continue;
       }
-      if (!entry.isFile() || !VIDEO_EXTS.has(extname(entry.name).toLowerCase())) continue;
+      if (!entry.isFile() || !extensions.has(extname(entry.name).toLowerCase())) continue;
       try {
         const info = await stat(path);
-        videos.push({ path, mtime: info.mtimeMs });
+        media.push({ path, mtime: info.mtimeMs });
       } catch {
         // Ignore files that disappear while the CLI is finishing a download.
       }
@@ -101,14 +125,140 @@ export async function findNewestVideo(dir: string): Promise<string | null> {
   }
 
   await walk(dir);
-  videos.sort((a, b) => b.mtime - a.mtime);
-  return videos[0]?.path ?? null;
+  media.sort((a, b) => b.mtime - a.mtime);
+  return media[0]?.path ?? null;
+}
+
+export function findNewestImage(dir: string): Promise<string | null> {
+  return findNewestMedia(dir, IMAGE_EXTS);
+}
+
+export function findNewestVideo(dir: string): Promise<string | null> {
+  return findNewestMedia(dir, VIDEO_EXTS);
 }
 
 function blockedByAccount(output: string): boolean {
   return /AigcComplianceConfirmationRequired|VIP|not logged in|login required|permission denied/i.test(
     output,
   );
+}
+
+export interface DreaminaGenerateImageInput {
+  prompt: string;
+  imagePaths?: string[];
+  aspect: string;
+  cwd: string;
+}
+
+export function buildDreaminaImageArgs(input: DreaminaGenerateImageInput): string[] {
+  const imagePaths = (input.imagePaths ?? []).filter(Boolean).slice(0, 10);
+  return [
+    imagePaths.length > 0 ? "image2image" : "text2image",
+    ...imagePaths.flatMap((path) => ["--images", path]),
+    "--prompt",
+    input.prompt,
+    "--ratio",
+    input.aspect,
+    "--resolution_type",
+    dreaminaImageResolution(),
+    "--model_version",
+    dreaminaImageModel(),
+    "--generate_num",
+    "1",
+    "--poll",
+    String(pollSeconds()),
+  ];
+}
+
+/**
+ * Generate one image. Storyboards use text2image; scene frames use image2image
+ * with the storyboard (and any other ready refs) attached for continuity.
+ */
+export async function generateImageWithDreamina(
+  input: DreaminaGenerateImageInput,
+): Promise<GrokRunResult> {
+  const poll = pollSeconds();
+  const args = buildDreaminaImageArgs(input);
+
+  let submitted: { code: number; output: string };
+  try {
+    submitted = await execDreamina(args, input.cwd, (poll + 180) * 1000);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      mediaPath: null,
+      text: message,
+      blocked: false,
+      message,
+      costUsd: 0,
+      turns: 1,
+    };
+  }
+
+  const submitId = extractDreaminaSubmitId(submitted.output);
+  if (submitted.code !== 0 || !submitId) {
+    const message =
+      submitted.output.slice(0, 1200) ||
+      `Dreamina exited ${submitted.code} without returning a submit_id.`;
+    return {
+      ok: false,
+      mediaPath: null,
+      text: submitted.output,
+      blocked: blockedByAccount(message),
+      message,
+      costUsd: 0,
+      turns: 1,
+    };
+  }
+
+  const downloadDir = await mkdtemp(join(tmpdir(), "canvas-dreamina-image-"));
+  let queried: { code: number; output: string };
+  try {
+    queried = await execDreamina(
+      ["query_result", "--submit_id", submitId, "--download_dir", downloadDir],
+      input.cwd,
+      3 * 60_000,
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      mediaPath: null,
+      text: `${submitted.output}\n${message}`,
+      blocked: false,
+      message,
+      costUsd: 0,
+      turns: 2,
+    };
+  }
+
+  const mediaPath = await findNewestImage(downloadDir);
+  if (queried.code !== 0 || !mediaPath) {
+    const combined = `${submitted.output}\n${queried.output}`.trim();
+    const message =
+      queried.output.slice(0, 1200) ||
+      `Dreamina task ${submitId} completed without a downloaded image.`;
+    return {
+      ok: false,
+      mediaPath: null,
+      text: combined,
+      blocked: blockedByAccount(message),
+      message,
+      costUsd: 0,
+      turns: 2,
+    };
+  }
+
+  return {
+    ok: true,
+    mediaPath,
+    text: `${submitted.output}\n${queried.output}`.slice(0, 2000),
+    blocked: false,
+    message: null,
+    costUsd: 0,
+    turns: 2,
+  };
 }
 
 export interface DreaminaAnimateInput {
@@ -145,9 +295,9 @@ export async function animateWithDreamina(
     "--ratio",
     input.aspect,
     "--video_resolution",
-    DREAMINA_RESOLUTION,
+    dreaminaVideoResolution(),
     "--model_version",
-    DREAMINA_MODEL,
+    dreaminaVideoModel(),
     "--poll",
     String(poll),
   ];

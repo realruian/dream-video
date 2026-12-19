@@ -10,7 +10,15 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join } from "node:path";
-import { assetsDir, loadProject, saveProject, updateShot } from "./project.ts";
+import {
+  assetsDir,
+  confirmStoryboard,
+  confirmVideo,
+  loadProject,
+  saveProject,
+  updateShot,
+} from "./project.ts";
+import { currentVideoSettings } from "./review.ts";
 import { runProject } from "./runner.ts";
 import type { ImageProvider, Shot, VideoProvider } from "./types.ts";
 import { renderPage } from "./views.ts";
@@ -133,25 +141,76 @@ export function serve(options: ServeOptions): Promise<{ port: number; close: () 
       return;
     }
 
+    if (req.method === "POST" && path === "/storyboard/confirm") {
+      await saveProject(root, confirmStoryboard(await loadProject(root)));
+      redirectHome(res);
+      return;
+    }
+
+    const confirmMatch = /^\/shot\/([^/]+)\/confirm$/.exec(path);
+    if (req.method === "POST" && confirmMatch) {
+      const id = decodeURIComponent(confirmMatch[1]!);
+      const body = await readBody(req);
+      let project = await loadProject(root);
+      let shot = project.shots.find((candidate) => candidate.id === id);
+      if (!shot || shot.kind !== "video") throw new Error(`Video shot not found: ${id}`);
+      const providerRaw = body.get("provider");
+      const durationRaw = body.get("duration");
+      const patch: Partial<Shot> & { duration?: 6 | 10 } = {};
+      if (
+        (providerRaw === "dreamina" || providerRaw === "grok") &&
+        providerRaw !== shot.provider
+      ) {
+        patch.provider = providerRaw;
+      }
+      if ((durationRaw === "6" || durationRaw === "10") && Number(durationRaw) !== shot.duration) {
+        patch.duration = Number(durationRaw) as 6 | 10;
+      }
+      const prompt = body.get("prompt");
+      if (prompt !== null && prompt !== shot.prompt) patch.prompt = prompt;
+      if (Object.keys(patch).length > 0) {
+        patch.status = "pending";
+        project = updateShot(project, id, patch);
+        shot = project.shots.find((candidate) => candidate.id === id)!;
+      }
+      if (shot.kind !== "video") throw new Error(`Video shot not found: ${id}`);
+      await saveProject(root, confirmVideo(project, id, currentVideoSettings(shot)));
+      redirectHome(res);
+      return;
+    }
+
     const promptMatch = /^\/shot\/([^/]+)\/prompt$/.exec(path);
     if (req.method === "POST" && promptMatch) {
       const id = decodeURIComponent(promptMatch[1]!);
       const body = await readBody(req);
       const prompt = body.get("prompt") ?? "";
       const providerRaw = body.get("provider");
+      const durationRaw = body.get("duration");
       const project = await loadProject(root);
       const shot = project.shots.find((candidate) => candidate.id === id);
-      const patch: Partial<Shot> & { provider?: ImageProvider | VideoProvider } = {
+      const patch: Partial<Shot> & {
+        provider?: ImageProvider | VideoProvider;
+        duration?: 6 | 10;
+      } = {
         prompt,
         status: "pending",
       };
       // Switching either image or video provider invalidates a ready asset.
       if (
         shot?.kind === "image" &&
-        (providerRaw === "grok" || providerRaw === "codex") &&
+        (providerRaw === "dreamina" ||
+          providerRaw === "grok" ||
+          providerRaw === "codex") &&
         shot.provider !== providerRaw
       ) {
         patch.provider = providerRaw;
+      }
+      if (
+        shot?.kind === "video" &&
+        (durationRaw === "6" || durationRaw === "10") &&
+        shot.duration !== Number(durationRaw)
+      ) {
+        patch.duration = Number(durationRaw) as 6 | 10;
       }
       if (
         shot?.kind === "video" &&
@@ -173,17 +232,31 @@ export function serve(options: ServeOptions): Promise<{ port: number; close: () 
       const body = await readBody(req);
       const prompt = body.get("prompt");
       const providerRaw = body.get("provider");
+      const durationRaw = body.get("duration");
       const project = await loadProject(root);
       const shot = project.shots.find((candidate) => candidate.id === id);
       if (shot) {
-        const patch: Partial<Shot> & { provider?: ImageProvider | VideoProvider } = {};
+        const patch: Partial<Shot> & {
+          provider?: ImageProvider | VideoProvider;
+          duration?: 6 | 10;
+        } = {};
         if (prompt !== null && shot.prompt !== prompt) patch.prompt = prompt;
         if (
           shot.kind === "image" &&
-          (providerRaw === "grok" || providerRaw === "codex") &&
+          (providerRaw === "dreamina" ||
+            providerRaw === "grok" ||
+            providerRaw === "codex") &&
           shot.provider !== providerRaw
         ) {
           patch.provider = providerRaw;
+          patch.status = "pending";
+        }
+        if (
+          shot.kind === "video" &&
+          (durationRaw === "6" || durationRaw === "10") &&
+          shot.duration !== Number(durationRaw)
+        ) {
+          patch.duration = Number(durationRaw) as 6 | 10;
           patch.status = "pending";
         }
         if (
