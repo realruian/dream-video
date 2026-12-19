@@ -1,37 +1,39 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # DreamVideo
 
-**DreamVideo** 是一个面向 Coding Agent 的本地 AI 短视频创作工作台，以 **Dreamina Seedance 2.5** 作为默认视频模型。
+**DreamVideo** is a local AI short-video creation workbench built for Coding Agents. By default, it uses an end-to-end Dreamina pipeline: **Dreamina 5.0** for storyboards and keyframes, and **Dreamina Seedance 2.5** for video generation.
 
-它把一句创意拆成可审阅、可修改、可重复生成的完整链路：
+It breaks a single creative idea into a reviewable, editable, and reproducible pipeline:
 
 ```text
-创意 → 故事板 → 场景 → 首帧 / 中间帧 / 尾帧 → Seedance 视频
+Idea → Generate Storyboard → User Confirms Storyboard → Generate First / Middle / Last Frames → User Confirms Video Settings → Seedance Video
 ```
 
-项目状态保存在本地 JSON 中，生成的图片和视频也保留在本机。你可以让 Codex、Claude Code、Cursor 或其他 Coding Agent 搭建分镜，再通过浏览器画布检查 Prompt 和逐个生成素材。
+Project state is stored in local JSON, and generated images and videos stay on your machine. You can have Codex, Claude Code, Cursor, or another Coding Agent assemble the storyboard and shots, then inspect prompts and generate assets one by one in the local browser canvas.
 
-## 核心能力
+## Key Capabilities
 
-- 默认使用 Dreamina `seedance2.5` 生成视频。
-- 每个场景使用首帧、中间帧、尾帧三张参考图，增强人物和场景连续性。
-- 支持 9:16、1:1、16:9、4:3、3:4 等画幅。
-- 本地浏览器审阅界面，可编辑 Prompt、切换 Provider、单独生成镜头。
-- 图片支持 Codex 或 Grok，视频支持 Dreamina 或 Grok。
-- Dreamina 使用官方 CLI OAuth 登录，不需要把 API Key 写入项目。
-- 旧版项目自动迁移，视频节点带有明确的 Provider 配置。
+- Uses Dreamina `5.0` for storyboards and keyframes and `seedance2.5` for video generation by default.
+- Uses three reference images per scene (first, middle, and last frames) for stronger character and scene continuity.
+- Supports `9:16`, `1:1`, `16:9`, `4:3`, and `3:4` aspect ratios.
+- Includes a local browser review canvas to edit prompts, switch providers, and generate individual shots.
+- Supports Dreamina, Codex, or Grok for images, and Dreamina or Grok for videos.
+- Authenticates via the official Dreamina CLI OAuth login—no API keys stored in the project.
+- Automatically migrates legacy projects and attaches explicit provider configuration to video nodes.
 
-## 工作方式
+## How It Works
 
 ```text
-Storyboard（完整多格故事板）
-  └── Scene（一个约 6 秒的剧情段落）
+Storyboard (full multi-panel storyboard)
+  └── Scene (a ~6-second narrative segment)
         ├── First frame
         ├── Middle frame
         ├── Last frame
-        └── Video（Dreamina multimodal2video）
+        └── Video (Dreamina multimodal2video)
 ```
 
-默认的视频调用等价于：
+The default video invocation is equivalent to:
 
 ```bash
 dreamina multimodal2video \
@@ -45,17 +47,17 @@ dreamina multimodal2video \
   --prompt "..."
 ```
 
-任务提交后，画布会等待异步生成完成、下载视频，并保存到 `canvas/assets/`。
+After submitting a task, the canvas waits for asynchronous generation to finish, downloads the video, and saves it to `canvas/assets/`.
 
-## 环境要求
+## Requirements
 
 - Node.js 20+
-- Dreamina 官方 CLI
-- 可使用 Seedance 2.5 的 Dreamina VIP 账号
-- 可选：Codex CLI，用于生成故事板和关键帧
-- 可选：Grok Build CLI，作为图片或视频的备用 Provider
+- Official Dreamina CLI
+- Dreamina VIP account with access to Seedance 2.5
+- Optional: Codex CLI as a fallback image provider
+- Optional: Grok Build CLI as a fallback image or video provider
 
-## 安装
+## Installation
 
 ```bash
 git clone https://github.com/realruian/dream-video.git
@@ -63,149 +65,158 @@ cd dream-video
 npm install
 ```
 
-登录 Dreamina：
+Sign in to Dreamina:
 
 ```bash
 dreamina login
 ```
 
-部分账号首次使用 Seedance 2.5 时，需要先在即梦网页端完成一次模型确认生成。
+Some accounts must complete a one-time model confirmation generation on the Dreamina web app before using Seedance 2.5 for the first time.
 
-## 快速开始
+## Quick Start
 
-初始化项目：
+Initialize a project:
 
 ```bash
-npm run dream-video -- init "我的短片"
+npm run dream-video -- init "My Short Film"
 ```
 
-启动本地审阅画布：
+Start the local review canvas:
 
 ```bash
 npm run dream-video -- serve --no-open
 ```
 
-访问：<http://localhost:4180>
+Open: <http://localhost:4180>
 
-添加故事板：
+Add a storyboard:
 
 ```bash
 npm run dream-video -- add image \
-  --provider codex \
+  --provider dreamina \
   --aspect 9:16 \
   --id img-1 \
-  --prompt "一张完整的 8 格竖屏电影故事板，统一人物和场景，无文字，无水印"
+  --prompt "8-panel cinematic storyboard for a vertical narrative short film. The protagonist is a young woman in a red trench coat searching for her lost puppy at a rainy night train station. The 8 panels progress left-to-right, top-to-bottom showing discovering a clue, chasing, and reunion. Realistic cinematic style, cold blue rainy night, warm yellow platform lights, clear composition, consistent character appearance and outfit. No text, subtitles, logos, or watermarks."
 
 npm run dream-video -- storyboard set img-1
+npm run dream-video -- run --shot img-1
+
+# Present the generated storyboard to the user for review; keyframe generation unlocks after confirmation
+npm run dream-video -- storyboard confirm img-1
 ```
 
-创建场景：
+Create a scene:
 
 ```bash
 npm run dream-video -- scene add \
   --name "Opening" \
   --panels 1-4 \
-  --provider codex \
+  --provider dreamina \
   --video-provider dreamina \
   --duration 6
 ```
 
-生成顺序：
+After generating the three keyframes, review the suggested duration and full invocation settings:
 
-1. 故事板
-2. 场景首帧 / 中间帧 / 尾帧
-3. Seedance 视频
+```bash
+npm run dream-video -- run --shot img-2
+npm run dream-video -- run --shot img-3
+npm run dream-video -- run --shot img-4
+npm run dream-video -- video review vid-1
 
-可以在 UI 中逐个点击 Generate / Animate，也可以明确指定镜头：
+# Confirm video settings (and optionally adjust to the recommended duration); confirmation binds to the current prompt, reference frames, model, and resolution
+npm run dream-video -- video confirm vid-1 --duration 10
+npm run dream-video -- run --shot vid-1
+```
+
+Unconfirmed downstream stages are skipped by the runner; `--force` does not bypass human confirmation gates. Any change to the storyboard, keyframes, video prompt, provider, duration, model, or resolution automatically invalidates prior confirmations.
+
+Generation order:
+
+1. Storyboard
+2. Scene first / middle / last frames
+3. Seedance video
+
+You can click **Generate / Animate** per shot in the UI, or target a specific shot via CLI:
 
 ```bash
 npm run dream-video -- run --shot vid-1
 ```
 
-生成会消耗 Provider 额度。请在运行前检查 Prompt、参考图和目标镜头，避免直接运行全部 pending 任务。
+Generation consumes provider credits. Always inspect prompts, reference images, and target shots before running rather than blindly executing all pending tasks.
 
-## 常用命令
+## Common Commands
 
-| 命令 | 用途 |
+| Command | Purpose |
 |---|---|
-| `dream-video init [name]` | 创建 `canvas/project.json` |
-| `dream-video storyboard set <id>` | 设置主故事板 |
-| `dream-video scene add ...` | 创建三张关键帧和一个视频节点 |
-| `dream-video add image ...` | 添加自由图片节点 |
-| `dream-video add video ...` | 添加自由视频节点 |
-| `dream-video set <id> --prompt ...` | 修改 Prompt 并标记为 pending |
-| `dream-video run [--shot id]` | 生成全部或指定镜头 |
-| `dream-video status` | 查看项目和生成状态 |
-| `dream-video serve --no-open` | 启动本地审阅界面 |
+| `dream-video init [name]` | Create `canvas/project.json` |
+| `dream-video storyboard set <id>` | Set the primary storyboard |
+| `dream-video storyboard confirm [id]` | Confirm a generated storyboard and unlock keyframes |
+| `dream-video scene add ...` | Create three keyframes and one video node |
+| `dream-video video review <id>` | Show reference frames, prompt, model, resolution, duration, and recommendation |
+| `dream-video video confirm <id>` | Confirm video settings and unlock generation for that video |
+| `dream-video add image ...` | Add a standalone image node |
+| `dream-video add video ...` | Add a standalone video node |
+| `dream-video set <id> --prompt ...` | Update prompt and mark node as pending |
+| `dream-video run [--shot id]` | Generate all confirmed or specified shots |
+| `dream-video status` | Inspect project and generation status |
+| `dream-video serve --no-open` | Start the local browser review canvas |
 
-新场景默认使用 Dreamina：
+## Dreamina Configuration
 
-```bash
-npm run dream-video -- scene add \
-  --name "Scene 1" \
-  --video-provider dreamina
-```
+Default environment variables:
 
-自由视频节点也可以明确选择 Provider：
-
-```bash
-npm run dream-video -- add video \
-  --from img-2 \
-  --refs img-3,img-4 \
-  --provider dreamina \
-  --duration 6 \
-  --prompt "人物完成一个连贯动作，保持面部、服装和场景一致"
-```
-
-## Dreamina 配置
-
-默认配置：
-
-| 环境变量 | 默认值 | 说明 |
+| Variable | Default | Description |
 |---|---|---|
-| `CANVAS_DREAMINA_BIN` | `dreamina` | Dreamina CLI 路径 |
-| `CANVAS_DREAMINA_MODEL` | `seedance2.5` | 视频模型 |
-| `CANVAS_DREAMINA_RESOLUTION` | `720p` | 输出分辨率 |
-| `CANVAS_DREAMINA_POLL_SECONDS` | `900` | 最长轮询时间 |
+| `CANVAS_DREAMINA_BIN` | `dreamina` | Path to the Dreamina CLI binary |
+| `CANVAS_DREAMINA_IMAGE_MODEL` | `5.0` | Image model for storyboards and keyframes |
+| `CANVAS_DREAMINA_IMAGE_RESOLUTION` | `2k` | Image output resolution |
+| `CANVAS_DREAMINA_MODEL` | `seedance2.5` | Video generation model |
+| `CANVAS_DREAMINA_RESOLUTION` | `720p` | Video output resolution |
+| `CANVAS_DREAMINA_POLL_SECONDS` | `900` | Maximum polling timeout in seconds |
 
-可以放入项目根目录的 `.env.local`：
+You can place overrides in `.env.local` at the project root:
 
 ```dotenv
+CANVAS_DREAMINA_IMAGE_MODEL=5.0
+CANVAS_DREAMINA_IMAGE_RESOLUTION=2k
 CANVAS_DREAMINA_MODEL=seedance2.5
 CANVAS_DREAMINA_RESOLUTION=720p
 CANVAS_DREAMINA_POLL_SECONDS=900
 ```
 
-不要提交登录凭据、Token、`.env` 或 `.env.local`。
+Never commit credentials, tokens, `.env`, or `.env.local`.
 
-## 项目文件
+## Project Files
 
 ```text
 canvas/
-├── project.json     # Prompt、场景、依赖和状态
-└── assets/          # 生成的图片和视频
+├── project.json     # Prompts, scenes, dependencies, and status
+└── assets/          # Generated images and videos
 ```
 
-`canvas/` 默认不会提交到 Git。你可以按自己的协作需求调整忽略策略，但不要意外发布真人参考照片或未授权素材。
+`canvas/` is git-ignored by default. Adjust ignore rules for your workflow if needed, but avoid publishing real-person reference photos or unlicensed media.
 
-## 开发与验证
+## Development & Verification
 
 ```bash
 npm test
 npm run typecheck
 ```
 
-测试不会调用模型，也不会消耗 Dreamina 积分。
+Tests do not invoke external models or consume Dreamina credits.
 
-## 当前限制
+## Current Limitations
 
-- 画布目前将单个场景限制为 6 秒或 10 秒。
-- Seedance 2.5 在当前 CLI 中最高输出 720p。
-- 视频生成前，所有参考关键帧必须已经生成完成。
-- 多场景成片仍需使用剪辑工具进行拼接、配乐和字幕处理。
+- Single scenes are currently limited to 6 or 10 seconds in the canvas.
+- Seedance 2.5 outputs up to 720p in the current CLI.
+- All reference keyframes must finish generating before video generation starts.
+- Storyboards and video settings enforce human confirmation gates; batch runs will not cross unconfirmed gates.
+- One video represents one continuous scene. Storyboards with more than 3 narrative panels should be split across multiple scenes rather than compressed into a single 6- or 10-second clip.
+- Multi-scene final cuts still require an external video editor for stitching, music, and subtitles.
 
-## License 与致谢
+## License & Acknowledgements
 
-本项目基于 [AsadMoulviDev/reel-video](https://github.com/AsadMoulviDev/reel-video) 开发，原项目及本项目均遵循 MIT License。原版权声明和许可文本保留在 [LICENSE](LICENSE) 中。
+Built upon [AsadMoulviDev/reel-video](https://github.com/AsadMoulviDev/reel-video) under the MIT License. Original copyright notice and license terms are preserved in [LICENSE](LICENSE).
 
-Dreamina、Seedance、Codex 和 Grok 是其各自权利人的产品或商标；本项目与这些平台不存在官方从属关系。
+Dreamina, Seedance, Codex, and Grok are products or trademarks of their respective owners; this project is not officially affiliated with those platforms.
